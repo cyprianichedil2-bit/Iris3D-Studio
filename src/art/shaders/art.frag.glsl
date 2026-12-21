@@ -4,6 +4,7 @@
 uniform sampler2D uColorA, uColorB, uReliefA, uReliefB, uNoise;
 uniform vec4 uIrisA, uIrisB; // centre, rayon, présent (0 ou 1)
 uniform vec3 uFrayA, uFrayB; // effilochage du bord : direction, écart de part et d'autre, largeur (radians)
+uniform float uPlain; // 1 : photo entière, gardée telle quelle
 uniform float uDispersion, uRelief, uLit, uExposure;
 uniform vec3 uLight, uCentre;
 uniform float uMetres; // demi-hauteur réelle du tirage
@@ -39,6 +40,9 @@ Skin readIris(sampler2D color, sampler2D relief, vec4 place, vec3 fray, vec2 vie
   float erosion = uDispersion * exp(-gap * gap) * smoothstep(0.66, 1.0, s.rim);
   float edge = max(fwidth(s.rim), 0.004);
   s.cover = place.w * (1.0 - smoothstep(1.0 - edge * 1.5, 1.0 + edge * 0.5, s.rim)) * smoothstep(erosion - 0.06, erosion + 0.06, grains + 0.16);
+  // Photo entière : ni détourage ni effritement, seulement les limites de l'image.
+  float inside = 1.0 - step(1.0, max(abs(q.x), abs(q.y)));
+  s.cover = mix(s.cover, place.w * inside, uPlain);
   return s;
 }
 

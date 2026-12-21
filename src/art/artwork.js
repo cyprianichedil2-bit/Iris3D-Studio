@@ -16,7 +16,7 @@ export function createArtwork(renderer) {
   const uniforms = {
     uColorA: u(blank), uColorB: u(blank), uReliefA: u(blank), uReliefB: u(blank), uNoise: u(noiseTexture()),
     uIrisA: u(new THREE.Vector4()), uIrisB: u(new THREE.Vector4()), uFrayA: u(new THREE.Vector3(0, 0, 1)), uFrayB: u(new THREE.Vector3(0, 0, 1)),
-    uDispersion: u(0.6), uRelief: u(0.5), uLit: u(1), uExposure: u(1),
+    uPlain: u(0), uDispersion: u(0.6), uRelief: u(0.5), uLit: u(1), uExposure: u(1),
     uLight: u(new THREE.Vector3(0, 1, 1)), uCentre: u(new THREE.Vector3()), uScale: u(1), uMetres: u(1),
     uGrain: u(0), uSheen: u(0), uGloss: u(30), uBacklight: u(0), uBlack: u(new THREE.Color(0)),
     uPixels: u(1000), uTime: u(0), uLift: u(0), uHalfWidth: u(1), uRound: u(0),
@@ -31,13 +31,13 @@ export function createArtwork(renderer) {
   dust.frustumCulled = false;
   dust.renderOrder = 1;
   const group = new THREE.Group().add(art, dust);
-  const slots = [null, null];
+  const slots = [null, null, null]; // iris 1, iris 2, photo de duo entière
 
   return {
     group,
     uniforms,
 
-    /** Installe une photo préparée dans l'emplacement 0 ou 1. */
+    /** Installe une photo préparée dans un emplacement. */
     setIris(slot, prepared) {
       slots[slot]?.texture.dispose();
       slots[slot]?.relief.dispose();
@@ -66,6 +66,10 @@ export function createArtwork(renderer) {
 
       art.geometry.dispose();
       art.geometry = round ? new THREE.CircleGeometry(1, 256) : new THREE.PlaneGeometry(halfWidth * 2, 2);
+
+      uniforms.uPlain.value = layout.plain ? 1 : 0;
+      dust.visible = !layout.plain;
+      if (layout.plain) return; // la photo porte déjà ses propres effets
 
       const cloud = buildDust(layout, irises.map((iris) => slots[iris.slot].swatch), GRAINS[irises.length]);
       const geometry = new THREE.BufferGeometry();

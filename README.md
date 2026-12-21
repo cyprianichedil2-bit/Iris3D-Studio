@@ -30,6 +30,7 @@ Glisser tourne, la molette zoome vers le curseur. Au clavier : flèches, `+`, `-
 ## Le configurateur
 
 - **Iris** : iris 1, iris 2 ou duo diagonal. Une photo déposée remplace l'iris en cours ; deux photos forment un duo.
+- **Photo de duo** : une photo contenant déjà deux iris est reconnue à l'import. « Photo duo » la garde telle quelle, « Duo diagonal » recompose les deux iris. Si elle n'est pas reconnue, « Importer une photo de duo » permet de la garder entière.
 - **Format** : carré, rectangle (3:2) ou rond.
 - **Taille** : 20, 30, 50, 80 ou 100 cm.
 - **Finition** : papier mat, alu Dibond, acrylique, bloc acrylique, Light Box.
@@ -84,6 +85,7 @@ test/                     tests des modules purs, avec `node --test`
 Une photo seule ne contient pas la profondeur. **Le relief est une interprétation esthétique, pas une mesure.**
 
 - **Clair = haut, sombre = creux.** C'est souvent vrai pour les fibres et les cryptes, faux pour une tache de pigment.
+- **Séparer un duo déjà monté** demande une reconstitution là où les iris se touchent : la partie cachée et la bordure rongée par la poussière sont remplacées par le secteur opposé du même iris. C'est plausible, pas authentique.
 - **Les reflets dans l'iris** (fenêtre, anneau lumineux) restent visibles. Seule la pupille est nettoyée.
 - **La netteté dépend de la photo.** Pour un tirage de 80 ou 100 cm, visez un iris d'au moins 3000 px de diamètre.
 - **La détection suppose une pupille sombre, à peu près ronde et entière.** Cils et paupière tombante ne sont pas retirés : une vraie photo doit être détourée au studio, ou recentrée à la main.

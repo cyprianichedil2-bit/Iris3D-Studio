@@ -6,31 +6,68 @@
 /** Cherche la tache sombre, ronde, détachée du bord et bien contrastée. Renvoie null si rien ne convient. */
 export function findPupil(gray, w, h) {
   const min = Math.min(w, h);
-  const [lo, hi] = percentiles(gray, 0.01, 0.95);
   let best = null;
-
-  // Plusieurs seuils : le bon dépend de l'exposition et de la couleur de l'iris.
-  for (const k of [0.06, 0.1, 0.15, 0.2, 0.27, 0.35]) {
-    for (const blob of darkBlobs(gray, w, h, lo + k * (hi - lo))) {
-      const r = Math.sqrt(blob.area / Math.PI);
-      if (blob.touchesEdge || r < 0.03 * min || r > 0.35 * min) continue;
-      const fill = blob.area / ((Math.PI / 4) * blob.bw * blob.bh); // 1 pour un disque
-      const round = Math.min(fill, 1 / fill) * (Math.min(blob.bw, blob.bh) / Math.max(blob.bw, blob.bh));
-      const central = 1 - Math.hypot(blob.x - w / 2, blob.y - h / 2) / Math.hypot(w, h);
-      const contrast = ringMedian(gray, w, h, blob.x, blob.y, r * 1.35) - ringMedian(gray, w, h, blob.x, blob.y, r * 0.6);
-      const score = round * central * Math.min(1, r / (0.08 * min)) * Math.min(1, Math.max(0, contrast) * 6);
-      // Un œil foncé forme aussi une tache ronde autour de sa pupille : on garde la plus intérieure.
-      if (best && r > best.r * 1.5 && Math.hypot(blob.x - best.x, blob.y - best.y) < r) continue;
-      if (score > (best?.score ?? 0.3)) best = { x: blob.x, y: blob.y, r, score };
-    }
+  for (const spot of darkSpots(gray, w, h)) {
+    // Un œil foncé forme aussi une tache ronde autour de sa pupille : on garde la plus intérieure.
+    if (best && surrounds(spot, best)) continue;
+    const central = 1 - Math.hypot(spot.x - w / 2, spot.y - h / 2) / Math.hypot(w, h);
+    const score = spot.quality * central * Math.min(1, spot.r / (0.08 * min));
+    if (score > (best?.score ?? 0.3)) best = { ...spot, score };
   }
   return best;
 }
 
-/** Mesure les rayons pupille et iris autour d'un centre donné (détecté ou cliqué par l'utilisateur). */
-export function measureRadii(gray, w, h, cx, cy, pupilHint) {
+/**
+ * Cherche deux iris distincts dans la même photo. Renvoie deux { x, y, pupil, iris }, le plus à gauche
+ * d'abord, ou null. Exigeante à dessein : une crypte sombre ne doit pas passer pour un second œil.
+ */
+export function findPair(gray, w, h) {
+  const spots = [];
+  for (const spot of darkSpots(gray, w, h)) {
+    if (spot.quality < 0.55) continue;
+    const same = spots.findIndex((s) => Math.hypot(s.x - spot.x, s.y - spot.y) < Math.max(s.r, spot.r));
+    if (same < 0) spots.push(spot);
+    else if (!surrounds(spot, spots[same]) && spot.quality > spots[same].quality) spots[same] = spot;
+  }
+  let best = null;
+  for (const a of spots) {
+    for (const b of spots) {
+      const gap = Math.hypot(a.x - b.x, a.y - b.y);
+      if (a.x >= b.x || Math.max(a.r, b.r) > 2.2 * Math.min(a.r, b.r) || gap < 2.5 * (a.r + b.r)) continue;
+      const pair = [[a, b], [b, a]].map(([eye, other]) => ({ x: eye.x, y: eye.y, ...measureRadii(gray, w, h, eye.x, eye.y, eye.r, gap - other.r * 1.5, Math.atan2(eye.y - other.y, eye.x - other.x)) }));
+      const [ra, rb] = pair.map((eye) => eye.iris);
+      if (Math.max(ra, rb) > 2 * Math.min(ra, rb) || gap < 0.7 * (ra + rb)) continue;
+      const score = a.quality * b.quality * Math.min(ra, rb);
+      if (score > (best?.score ?? 0)) best = { pair, score };
+    }
+  }
+  return best?.pair ?? null;
+}
+
+const surrounds = (outer, inner) => outer.r > inner.r * 1.5 && Math.hypot(outer.x - inner.x, outer.y - inner.y) < outer.r;
+
+/** Taches candidates, à plusieurs seuils : le bon dépend de l'exposition et de la couleur de l'iris. */
+function* darkSpots(gray, w, h) {
   const min = Math.min(w, h);
-  const profile = radialProfile(gray, w, h, cx, cy);
+  const [lo, hi] = percentiles(gray, 0.01, 0.95);
+  for (const k of [0.06, 0.1, 0.15, 0.2, 0.27, 0.35]) {
+    for (const { area, x, y, bw, bh, touchesEdge } of darkBlobs(gray, w, h, lo + k * (hi - lo))) {
+      const r = Math.sqrt(area / Math.PI);
+      if (touchesEdge || r < 0.03 * min || r > 0.35 * min) continue;
+      const fill = area / ((Math.PI / 4) * bw * bh); // 1 pour un disque
+      const round = Math.min(fill, 1 / fill) * (Math.min(bw, bh) / Math.max(bw, bh));
+      const contrast = ringMedian(gray, w, h, x, y, r * 1.35) - ringMedian(gray, w, h, x, y, r * 0.6);
+      yield { x, y, r, quality: round * Math.min(1, Math.max(0, contrast) * 6) };
+    }
+  }
+}
+
+/**
+ * Mesure les rayons autour d'un centre détecté ou cliqué. Avec un iris voisin,
+ * `limit` arrête la mesure avant lui et `away` (radians) la fait du côté opposé. */
+export function measureRadii(gray, w, h, cx, cy, pupilHint, limit = Infinity, away = null) {
+  const min = Math.min(w, h);
+  const profile = radialProfile(gray, w, h, cx, cy, limit, away);
   const win = Math.max(2, Math.round(min * 0.012));
   const step = (r) => mean(profile, r + 1, r + 1 + win) - mean(profile, r - win, r);
 
@@ -94,11 +131,13 @@ function darkBlobs(gray, w, h, threshold) {
 }
 
 /** Luminosité médiane par rayon, sur les secteurs gauche et droit : les paupières masquent souvent le haut et le bas. */
-function radialProfile(gray, w, h, cx, cy) {
+function radialProfile(gray, w, h, cx, cy, limit, away) {
   const sides = [];
+  if (away !== null) for (let deg = -60; deg <= 60; deg += 2) sides.push(away + (deg * Math.PI) / 180);
+  else
   for (let deg = -40; deg <= 40; deg += 2) sides.push((deg * Math.PI) / 180, ((deg + 180) * Math.PI) / 180);
   const out = [];
-  for (let r = 0; r < Math.max(w, h); r++) {
+  for (let r = 0; r < Math.min(limit, Math.max(w, h)); r++) {
     const values = sampleCircle(gray, w, h, cx, cy, r, sides);
     if (values.length < sides.length * 0.45) break;
     out.push(median(values));

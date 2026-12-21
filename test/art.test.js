@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildDust } from '../src/art/dust.js';
-import { composeLayout } from '../src/art/layout.js';
+import { composeLayout, wholeLayout } from '../src/art/layout.js';
 
 const FORMATS = ['carre', 'rectangle', 'rond'];
 
@@ -58,4 +58,13 @@ test('pigments du duo : ils partent vers les deux coins vides, en travers de la 
   }
   assert.ok(up > 300 && down > 300, `haut gauche ${up}, bas droite ${down}`);
   assert.ok(off < (up + down) * 0.25, `${off} grains hors direction`);
+});
+
+test('photo de duo : entière dans le format, iris dans le disque en rond', () => {
+  for (const format of FORMATS) for (const aspect of [0.7, 1, 1.5, 2.2]) {
+    const { irises: [{ r }], halfWidth, round } = wholeLayout(format, 2, { aspect, reach: 1.1 });
+    const w = aspect >= 1 ? r : r * aspect, h = aspect >= 1 ? r / aspect : r;
+    if (round) assert.ok(1.1 * r <= 1);
+    else assert.ok(w <= halfWidth + 1e-9 && h <= 1 + 1e-9 && (w > halfWidth - 1e-9 || h > 1 - 1e-9), `${format} ${aspect} : ${w} × ${h}`);
+  }
 });

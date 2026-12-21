@@ -1,15 +1,16 @@
 /** État de l'application et branchement du configurateur. */
 import '@fontsource/poppins/latin-400.css';
 import '@fontsource/poppins/latin-500.css';
-import { composeLayout } from './art/layout.js';
+import { composeLayout, wholeLayout } from './art/layout.js';
 import { dimensions, FINISHES, FORMATS, formatPrice, FRAMES, quote, SIZES } from './catalog.js';
 import { BADGE, download, exportPng, exportVideo, videoType } from './export.js';
-import { detectIris, loadBitmap, prepareIris } from './iris/photo.js';
+import { detectIris, detectPair, loadBitmap, prepareIris, prepareWhole } from './iris/photo.js';
 import { createViewer } from './scene/viewer.js';
 
 const DEMOS = { azur: 'Azur', ambre: 'Ambre', emeraude: 'Émeraude' };
 const VIEWS = { photo: 'Fidélité photo', relief: 'Aperçu 3D interactif', galerie: 'Mise en scène galerie' };
-const CHOICES = { 0: 'Iris 1', 1: 'Iris 2', duo: 'Duo diagonal' };
+const CHOICES = { 0: 'Iris 1', 1: 'Iris 2', duo: 'Duo diagonal', photo: 'Photo duo' };
+const WHOLE = 2; // emplacement de la photo de duo gardée telle quelle
 const demoUrl = (name) => `${import.meta.env.BASE_URL}demo/${name}`;
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
@@ -22,6 +23,8 @@ const photos = [null, null]; // { bitmap, framing, example }
 const config = { choice: 'duo', format: 'carre', size: 50, finish: 'acrylique', frame: 'aucun' };
 const dispersion = { solo: 0, duo: 65 }; // réglage mémorisé pour chaque type de composition
 const cart = [];
+let whole = null; // { aspect, reach } de la photo de duo, si elle existe
+let pairOnly = false; // le sélecteur de fichier a été ouvert pour une photo de duo
 let editing = 0; // photo visée par l'import et le recadrage
 let viewer;
 let busy = false;
@@ -73,7 +76,7 @@ const slots = () => (isDuo() ? [0, 1] : [Number(config.choice)]);
 
 /** `reframe` : la caméra revient à son cadrage, utile quand la forme de l'œuvre change. */
 function compose(reframe) {
-  viewer.setLayout(composeLayout(config.format, slots()), reframe);
+  viewer.setLayout(config.choice === 'photo' ? wholeLayout(config.format, WHOLE, whole) : composeLayout(config.format, slots()), reframe);
 }
 
 function updatePrint() {
@@ -90,6 +93,7 @@ function applyDispersion() {
   const value = dispersion[isDuo() ? 'duo' : 'solo'];
   setRange('dispersion', value);
   viewer.setDispersion(value / 100);
+  $('dispersion').disabled = config.choice === 'photo'; // la photo entière porte déjà ses effets
 }
 
 /** Met à jour un iris (relief, vignettes) sans recomposer l'œuvre. */
@@ -97,11 +101,15 @@ function refreshIris(slot) {
   const { bitmap, framing } = photos[slot];
   const prepared = prepareIris(bitmap, framing, viewer.maxTexture);
   viewer.setIris(slot, prepared);
+  drawThumbs(slot, prepared.color);
+}
+
+function drawThumbs(slot, image) {
   for (const canvas of document.querySelectorAll(`[data-slot="${slot}"]`)) {
     canvas.width = canvas.height = 128;
     const ctx = canvas.getContext('2d');
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(prepared.color, 0, 0, 128, 128);
+    ctx.drawImage(image, 0, 0, 128, 128);
   }
 }
 
@@ -109,21 +117,59 @@ function refreshIris(slot) {
 
 async function install(slot, source, example) {
   const bitmap = await loadBitmap(source);
-  photos[slot]?.bitmap.close();
-  photos[slot] = { bitmap, framing: detectIris(bitmap), example };
-  refreshIris(slot);
+  place(slot, bitmap, detectIris(bitmap), example);
   return photos[slot].framing.found;
 }
 
+function place(slot, bitmap, framing, example) {
+  const old = photos[slot]?.bitmap;
+  photos[slot] = { bitmap, framing, example };
+  if (old && !photos.some((p) => p?.bitmap === old)) old.close(); // une photo de duo sert aux deux iris
+  refreshIris(slot);
+}
+
+function choose(choice) {
+  config.choice = choice;
+  mark('choice', choice);
+  applyDispersion();
+}
+
+/** Une photo, deux iris : on la garde entière, et on range chaque iris à part pour pouvoir recomposer le duo. */
+function installPair(bitmap, eyes) {
+  const prepared = prepareWhole(bitmap, eyes, viewer.maxTexture);
+  viewer.setIris(WHOLE, prepared);
+  drawThumbs(WHOLE, prepared.color);
+  whole = { aspect: prepared.aspect, reach: prepared.reach };
+  $('choice').querySelector('[value=photo]').parentElement.hidden = false;
+  eyes?.forEach((framing, slot) => place(slot, bitmap, framing, false));
+  config.format = prepared.aspect > 1.2 ? 'rectangle' : 'carre';
+  mark('format', config.format);
+  renderSizes();
+  choose('photo');
+  compose(true);
+  updatePrint();
+  if (eyes) edit(0);
+  return eyes
+    ? 'Deux iris trouvés. « Photo duo » garde votre image, « Duo diagonal » la recompose.'
+    : 'Photo gardée telle quelle. Les deux iris n’ont pas pu être séparés pour le duo diagonal.';
+}
+
 /** Une photo remplace l'iris en cours (ou le premier exemple d'un duo) ; deux photos forment un duo. */
-const importFiles = (files) => run('Analyse de l’iris…', async () => {
-  const [first, second] = files;
+const importFiles = (files, asPair = false) => run('Analyse de l’iris…', async () => {
+  const second = files[1];
+  if (!second) {
+    const bitmap = await loadBitmap(files[0]);
+    const eyes = detectPair(bitmap);
+    if (eyes || asPair) return installPair(bitmap, eyes);
+    bitmap.close();
+    if (config.choice === 'photo') choose('duo');
+  }
   let targets = [editing];
   if (second) targets = [0, 1];
   else if (isDuo()) targets = [photos.findIndex((p) => p.example)].map((slot) => (slot < 0 ? editing : slot));
   let missed = null;
   for (const [i, slot] of targets.entries()) if (!(await install(slot, files[i], false))) missed ??= { slot, name: files[i].name };
-  if (second) { config.choice = 'duo'; mark('choice', 'duo'); applyDispersion(); }
+  if (second) choose('duo');
   compose();
   updatePrint();
   edit(missed?.slot ?? targets[0]);
@@ -171,20 +217,21 @@ const loadExample = (name) => run('Chargement…', async () => {
 });
 
 function setupPhotos() {
-  radios('choice', ['0', '1', 'duo'], config.choice, (key) => {
-    const thumbs = (key === 'duo' ? [1, 0] : [key]).map((slot) => {
+  radios('choice', ['0', '1', 'duo', 'photo'], config.choice, (key) => {
+    const thumbs = ({ duo: [1, 0], photo: [WHOLE] }[key] ?? [key]).map((slot) => {
       const canvas = el('canvas');
       canvas.dataset.slot = slot;
       return canvas;
     });
-    return [el('span', { className: key === 'duo' ? 'thumb pair' : 'thumb' }, ...thumbs), CHOICES[key]];
+    return [el('span', { className: { duo: 'thumb pair', photo: 'thumb whole' }[key] ?? 'thumb' }, ...thumbs), CHOICES[key]];
   }, (value) => {
     config.choice = value;
     applyDispersion();
     compose();
     updatePrint();
-    if (!isDuo()) edit(Number(value));
+    if (value in photos) edit(Number(value));
   });
+  $('choice').querySelector('[value=photo]').parentElement.hidden = true; // visible une fois la photo importée
   radios('editing', [0, 1], 0, (key) => CHOICES[key], (value) => edit(Number(value)));
 
   for (const [name, label] of Object.entries(DEMOS)) {
@@ -192,11 +239,17 @@ function setupPhotos() {
     $('demos').append(el('button', { type: 'button', onclick: () => loadExample(name) }, thumb, label));
   }
 
-  $('pick').addEventListener('click', () => $('file').click());
+  for (const [id, asPair] of [['pick', false], ['pick-pair', true]]) {
+    $(id).addEventListener('click', () => {
+      pairOnly = asPair;
+      $('file').multiple = !asPair;
+      $('file').click();
+    });
+  }
   $('file').addEventListener('change', () => {
     const files = [...$('file').files];
     $('file').value = ''; // permet de rechoisir le même fichier
-    if (files.length) importFiles(files);
+    if (files.length) importFiles(files, pairOnly);
   });
   addEventListener('dragover', (e) => { e.preventDefault(); $('viewer').classList.add('dropping'); });
   addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('viewer').classList.remove('dropping'); });
@@ -212,10 +265,12 @@ function setupPhotos() {
   crop.addEventListener('click', (e) => {
     if (busy) return;
     const box = crop.getBoundingClientRect(), photo = photos[editing];
+    const { other } = photo.framing; // le voisin d'une photo de duo reste à effacer
     photo.framing = detectIris(photo.bitmap, {
       x: ((e.clientX - box.left) / box.width) * photo.bitmap.width,
       y: ((e.clientY - box.top) / box.height) * photo.bitmap.height,
     });
+    photo.framing.other = other;
     recrop();
   });
   crop.addEventListener('keydown', (e) => {

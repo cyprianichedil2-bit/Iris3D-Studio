@@ -1,7 +1,7 @@
 // Passe 1 : micro-relief de l'iris, déduit de la luminance à plusieurs échelles.
 uniform sampler2D uColor;
 uniform vec2 uLevels; // noir et blanc utiles, mesurés dans l'anneau de l'iris
-uniform float uPupil;
+uniform vec4 uEyes[2]; // centre, rayon, pupille ; la même deux fois pour un iris seul
 varying vec2 vUv;
 
 const float PX = 1.0 / 2048.0;
@@ -25,6 +25,10 @@ float area(vec2 uv, float r) {
 
 void main() {
   vec2 q = vUv * 2.0 - 1.0;
+  vec2 qa = (q - uEyes[0].xy) / uEyes[0].z, qb = (q - uEyes[1].xy) / uEyes[1].z;
+  bool first = length(qa) <= length(qb);
+  q = first ? qa : qb; // chaque point suit l'iris le plus proche
+  float pupil = first ? uEyes[0].w : uEyes[1].w;
   float r = length(q);
   vec2 radial = q / max(r, 1e-4), across = vec2(-radial.y, radial.x);
 
@@ -49,7 +53,7 @@ void main() {
   h = 0.5 + 0.5 * tanh(2.2 * h);
 
   // La pupille est un creux lisse ; le relief s'éteint au bord extérieur.
-  h = mix(0.0, h, smoothstep(uPupil - 0.012, uPupil + 0.02, r));
+  h = mix(0.0, h, smoothstep(pupil - 0.012, pupil + 0.02, r));
   h = mix(h, 0.35, smoothstep(0.93, 1.0, r));
   gl_FragColor = vec4(h, 0.0, 0.0, 1.0);
 }

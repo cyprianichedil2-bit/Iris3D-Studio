@@ -19,6 +19,13 @@ export function composeLayout(format, slots) {
   return { halfWidth: HALF_WIDTH[format], round: format === 'rond', irises, burst: irises.length === 2 ? between(...irises) : rim(irises[0]) };
 }
 
+/** Photo de duo gardée telle quelle : entière dans le format ; en rond, les deux iris tiennent dans le disque. */
+export function wholeLayout(format, slot, { aspect, reach }) {
+  const halfWidth = HALF_WIDTH[format], round = format === 'rond';
+  const r = round ? Math.min(1.4, 0.96 / reach) : Math.min(halfWidth, Math.max(1, aspect));
+  return { halfWidth, round, plain: true, irises: [{ slot, x: 0, y: 0, r }], burst: { axis: 0 } };
+}
+
 /**
  * D'où et vers où s'échappent les pigments.
  * Duo : du point de contact, vers les deux coins laissés vides, donc en travers de la diagonale des iris.
