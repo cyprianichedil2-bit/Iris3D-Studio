@@ -4,88 +4,77 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Iris3D Studio</title>
-  <meta name="description" content="Transformez une photo d'iris en aperçu 3D interactif et essayez vos tirages encadrés.">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23b9824a'/><circle cx='16' cy='16' r='6' fill='%23000'/></svg>">
+  <meta name="description" content="Composez votre tirage d'iris : un iris ou un duo, en micro-relief, sous verre et au mur d'une galerie.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6'/><circle cx='12.5' cy='19.5' r='7' fill='%237fa8c9'/><circle cx='12.5' cy='19.5' r='2.4'/><circle cx='21.5' cy='11' r='6' fill='%23c98a3c'/><circle cx='21.5' cy='11' r='2'/></svg>">
   <link rel="stylesheet" href="/src/style.css">
   <script type="module" src="/src/main.js"></script>
 </head>
 <body>
   <main class="viewer" id="viewer">
-    <canvas id="scene" tabindex="0" role="img" aria-label="Iris en 3D. Flèches pour tourner, plus et moins pour zoomer."></canvas>
-    <div class="watermark" id="watermark" hidden></div>
-
+    <canvas id="scene" tabindex="0" role="img" aria-label="Aperçu de l'œuvre. Flèches pour tourner, plus et moins pour zoomer, zéro pour recentrer."></canvas>
     <header>
-      <h1>Iris3D Studio</h1>
-      <fieldset class="segment on-dark" id="view"><legend class="sr-only">Vue</legend></fieldset>
-      <button type="button" class="on-dark" id="cart-open">Panier (<span id="cart-count">0</span>)</button>
-    </header>
-
-    <div class="empty" id="empty">
-      <div class="ring" aria-hidden="true"></div>
-      <h2>Votre iris, en relief</h2>
-      <p>Déposez une photo d'iris ici. Elle reste sur votre appareil.</p>
-      <div class="row">
-        <button type="button" class="primary light" data-pick>Choisir une photo</button>
-        <button type="button" class="on-dark" id="demo">Charger un exemple</button>
+      <fieldset class="tabs" id="view"><legend class="sr-only">Vue</legend></fieldset>
+      <div class="tools">
+        <button type="button" id="png">Image HD</button>
+        <button type="button" id="video">Vidéo</button>
       </div>
-    </div>
-
+    </header>
+    <p class="badge" id="badge"></p>
     <p class="status" id="status" role="status"></p>
-    <p class="notice" id="notice" hidden>
-      Aperçu gratuit : filigrane, angle limité, export 1080 px.
-      <button type="button" class="link" id="unlock">Passer en Premium</button>
-    </p>
   </main>
 
   <aside class="panel">
-    <fieldset class="segment access" id="access"><legend class="sr-only">Niveau d'accès</legend></fieldset>
+    <header>
+      <h1>Iris3D <span>Studio</span></h1>
+      <button type="button" class="link" id="cart-open">Panier (<span id="cart-count">0</span>)</button>
+    </header>
 
     <section>
-      <h2>Photo</h2>
-      <button type="button" data-pick>Choisir une photo</button>
-      <input type="file" id="file" accept="image/*" hidden>
-      <div class="demos" id="demos" role="group" aria-label="Exemples"></div>
+      <h2 id="iris-title">Vos iris</h2>
+      <fieldset class="cards" id="choice" aria-labelledby="iris-title"></fieldset>
+      <button type="button" id="pick">Importer une ou deux photos</button>
+      <input type="file" id="file" accept="image/*" multiple hidden>
+      <details id="framing">
+        <summary>Exemples et recadrage</summary>
+        <fieldset class="pills" id="editing"><legend class="sr-only">Iris à modifier</legend></fieldset>
+        <div class="demos" id="demos" role="group" aria-label="Charger un exemple"></div>
+        <canvas id="crop" tabindex="0" role="img" aria-label="Photo source avec les cercles détectés. Cliquez sur le centre de la pupille, ou déplacez-le avec les flèches."></canvas>
+        <p class="hint">Cercle mal placé ? Cliquez sur le centre de la pupille.</p>
+        <label class="range">Rayon de la pupille <output></output><input type="range" id="pupil" min="1" max="100" step="0.5" data-unit="%"></label>
+        <label class="range">Rayon de l'iris <output></output><input type="range" id="iris" min="5" max="100" step="0.5" data-unit="%"></label>
+      </details>
     </section>
 
-    <div id="tools" inert>
-      <section id="print" hidden>
-        <h2>Tirage</h2>
-        <fieldset class="segment" id="shape"><legend>Format</legend></fieldset>
-        <fieldset class="segment" id="size"><legend>Taille</legend></fieldset>
-        <fieldset class="segment" id="frame"><legend>Cadre</legend></fieldset>
-        <fieldset class="segment" id="finish"><legend>Rendu</legend></fieldset>
-        <dl id="quote"></dl>
-        <button type="button" class="primary" id="add">Ajouter au panier</button>
-        <p class="hint">Prix fictifs. Le relief est une simulation : le tirage livré est plat.</p>
-      </section>
+    <section>
+      <h2 id="format-title">Format</h2>
+      <fieldset class="pills" id="format" aria-labelledby="format-title"></fieldset>
+      <h2 id="size-title">Taille, en cm</h2>
+      <fieldset class="pills" id="size" aria-labelledby="size-title"></fieldset>
+    </section>
 
-      <section>
-        <h2>Relief</h2>
-        <label>Intensité <output></output><input type="range" id="relief" min="0" max="100" value="45" data-unit="%"></label>
-        <label>Lissage <output></output><input type="range" id="smoothing" min="0" max="12" value="2" data-unit="px"></label>
-        <label>Contraste des fibres <output></output><input type="range" id="contrast" min="0" max="40" value="16" data-divide="10"></label>
-      </section>
+    <section>
+      <h2 id="finish-title">Finition</h2>
+      <fieldset class="rows" id="finish" aria-labelledby="finish-title"></fieldset>
+    </section>
 
-      <section>
-        <h2>Lumière rasante</h2>
-        <fieldset class="segment" id="light"><legend class="sr-only">Pilotage de la lumière</legend></fieldset>
-        <label id="angle-row">Direction <output></output><input type="range" id="angle" min="0" max="360" value="135" data-unit="°"></label>
-      </section>
+    <section>
+      <h2 id="frame-title">Cadre</h2>
+      <fieldset class="swatches" id="frame" aria-labelledby="frame-title"></fieldset>
+    </section>
 
-      <details id="framing">
-        <summary>Centrage de la pupille</summary>
-        <canvas id="crop" tabindex="0" role="img" aria-label="Photo source avec les cercles détectés. Cliquez sur le centre de la pupille, ou déplacez-le avec les flèches."></canvas>
-        <p class="hint">Cliquez sur le centre de la pupille si le cercle est mal placé.</p>
-        <label>Rayon de la pupille <output></output><input type="range" id="pupil" min="0" max="100" step="0.5" data-unit="%"></label>
-        <label>Rayon de l'iris <output></output><input type="range" id="iris" min="5" max="100" step="0.5" data-unit="%"></label>
-      </details>
+    <section>
+      <h2>Réglages fins</h2>
+      <label class="range">Intensité du relief <output></output><input type="range" id="relief" min="0" max="100" value="50" data-unit="%"></label>
+      <label class="range">Dispersion de particules <output></output><input type="range" id="dispersion" min="0" max="100" data-unit="%"></label>
+      <label class="range">Orientation de l'éclairage <output></output><input type="range" id="angle" min="0" max="360" value="130" data-unit="°"></label>
+      <label class="check"><input type="checkbox" id="spin"> Faire tourner la lumière</label>
+    </section>
 
-      <section>
-        <h2>Exporter</h2>
-        <button type="button" id="png"></button>
-        <button type="button" id="video"></button>
-      </section>
-    </div>
+    <footer>
+      <dl id="quote"></dl>
+      <button type="button" class="primary" id="order">Commander mon tirage</button>
+      <button type="button" id="add">Ajouter au panier</button>
+    </footer>
   </aside>
 
   <dialog id="cart" aria-labelledby="cart-title">
@@ -93,10 +82,10 @@
     <ul id="cart-items"></ul>
     <p class="total">Total <strong id="cart-total"></strong></p>
     <div class="row">
-      <button type="button" class="primary" id="order">Simuler la commande</button>
-      <form method="dialog"><button>Fermer</button></form>
+      <button type="button" class="primary" id="confirm">Simuler la commande</button>
+      <form method="dialog"><button>Continuer</button></form>
     </div>
-    <p class="hint">Démonstration : aucun paiement, aucune donnée envoyée.</p>
+    <p class="hint">Démonstration : prix fictifs, aucun paiement, aucune donnée envoyée.</p>
   </dialog>
 </body>
 </html>

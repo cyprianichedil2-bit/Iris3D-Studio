@@ -1,36 +1,25 @@
-/** Exports locaux : PNG (avec ou sans filigrane) et courte vidéo en orbite. */
+/** Exports locaux de la vue affichée : image haute définition et courte vidéo en orbite. */
+export const BADGE = 'Aperçu 3D interactif — Non contractuel';
 
-const WATERMARK = 'IRIS3D STUDIO · APERÇU';
-
-/** Motif répété, utilisé à l'écran (fond CSS) et incrusté dans les exports gratuits. */
-export function watermarkTile() {
-  const tile = document.createElement('canvas');
-  tile.width = 340;
-  tile.height = 200;
-  const ctx = tile.getContext('2d');
-  ctx.translate(170, 100);
-  ctx.rotate(-Math.PI / 9);
-  ctx.font = '600 17px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgb(255 255 255 / 0.26)';
-  ctx.shadowColor = 'rgb(0 0 0 / 0.5)';
-  ctx.shadowBlur = 3;
-  ctx.fillText(WATERMARK, 0, 0);
-  return tile;
+/** Dimensions paires au format du viewer, dont le grand côté vaut `long`. */
+function sizeFor({ canvas }, long) {
+  const k = long / Math.max(canvas.clientWidth, canvas.clientHeight);
+  return [canvas.clientWidth, canvas.clientHeight].map((v) => Math.round((v * k) / 2) * 2);
 }
 
-export function exportPng(viewer, { size, watermark }) {
-  return viewer.withSquare(size, () => {
+export function exportPng(viewer) {
+  const [w, h] = sizeFor(viewer, 3200);
+  return viewer.withSize(w, h, () => {
     // Copie dans la même tâche que le rendu : ensuite le navigateur vide le tampon WebGL.
     const out = document.createElement('canvas');
-    out.width = out.height = size;
+    out.width = w;
+    out.height = h;
     const ctx = out.getContext('2d');
-    ctx.drawImage(viewer.canvas, 0, 0, size, size);
-    if (watermark) {
-      ctx.fillStyle = ctx.createPattern(watermarkTile(), 'repeat');
-      ctx.fillRect(0, 0, size, size);
-    }
-    return new Promise((resolve, reject) => out.toBlob((b) => (b ? resolve(b) : reject(new Error('Export PNG impossible.'))), 'image/png'));
+    ctx.drawImage(viewer.canvas, 0, 0, w, h);
+    ctx.font = '400 26px Poppins, sans-serif';
+    ctx.fillStyle = 'rgb(255 255 255 / 0.55)';
+    ctx.fillText(BADGE, 44, h - 44);
+    return new Promise((resolve, reject) => out.toBlob((b) => (b ? resolve(b) : reject(new Error('Export de l’image impossible.'))), 'image/png'));
   });
 }
 
@@ -38,10 +27,10 @@ export function exportPng(viewer, { size, watermark }) {
 export const videoType = () =>
   ['video/mp4;codecs=avc1.640028', 'video/webm;codecs=vp9', 'video/webm'].find((t) => globalThis.MediaRecorder?.isTypeSupported(t));
 
-export function exportVideo(viewer, { size, seconds, onProgress }) {
-  return viewer.withSquare(size, async () => {
+export function exportVideo(viewer, { seconds, onProgress }) {
+  return viewer.withSize(...sizeFor(viewer, 1920), async () => {
     const stream = viewer.canvas.captureStream(30);
-    const recorder = new MediaRecorder(stream, { mimeType: videoType(), videoBitsPerSecond: 12e6 });
+    const recorder = new MediaRecorder(stream, { mimeType: videoType(), videoBitsPerSecond: 20e6 });
     const chunks = [];
     recorder.ondataavailable = (e) => chunks.push(e.data);
     const stopped = new Promise((resolve, reject) => {

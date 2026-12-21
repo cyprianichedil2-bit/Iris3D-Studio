@@ -1,20 +1,32 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CATALOG, quote } from '../src/catalog.js';
+import { dimensions, FINISHES, FORMATS, FRAMES, quote, SIZES } from '../src/catalog.js';
 
-test('prix de base sans option', () => {
-  assert.equal(quote({ size: 20, shape: 'carre', frame: 'aucun', finish: 'mat' }).total, 49);
+const base = { format: 'carre', size: 20, finish: 'papier', frame: 'aucun' };
+
+test('de 49 € à 249 € selon la taille et la finition', () => {
+  const totals = SIZES.flatMap((size) => Object.keys(FINISHES).map((finish) => quote({ ...base, size, finish }).total));
+  assert.equal(Math.min(...totals), 49);
+  assert.equal(Math.max(...totals), 249);
 });
 
-test('les options suivent le coefficient de taille et le total est la somme des lignes', () => {
-  const { lines, total } = quote({ size: 50, shape: 'rond', frame: 'bois', finish: 'acrylique' });
-  assert.deepEqual(lines.map((l) => l.price), [139, 33, 86, 99]);
-  assert.equal(total, 357);
+test('le prix monte avec la taille et avec la gamme', () => {
+  const grid = Object.values(FINISHES).map((f) => f.prices);
+  for (const prices of grid) assert.ok(prices.length === SIZES.length && prices.every((p, i) => !i || p > prices[i - 1]));
+  for (let i = 1; i < grid.length; i++) assert.ok(grid[i].every((p, j) => p > grid[i - 1][j]));
 });
 
-test('toutes les combinaisons donnent un prix entier positif', () => {
-  for (const size in CATALOG.size) for (const shape in CATALOG.shape) for (const frame in CATALOG.frame) for (const finish in CATALOG.finish) {
-    const { total } = quote({ size, shape, frame, finish });
-    assert.ok(Number.isInteger(total) && total > 0);
+test('le total est la somme des lignes affichées, pour toutes les combinaisons', () => {
+  for (const format in FORMATS) for (const size of SIZES) for (const finish in FINISHES) for (const frame in FRAMES) {
+    const { lines, total } = quote({ format, size, finish, frame });
+    assert.equal(total, lines.reduce((sum, l) => sum + l.price, 0));
+    assert.ok(Number.isInteger(total) && total >= 49);
+    assert.equal(lines.some((l) => l.label === 'Sans cadre'), false);
   }
+});
+
+test('dimensions affichées', () => {
+  assert.equal(dimensions('carre', 80), '80 × 80 cm');
+  assert.equal(dimensions('rectangle', 30), '45 × 30 cm');
+  assert.equal(dimensions('rond', 50), 'Ø 50 cm');
 });

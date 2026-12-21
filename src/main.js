@@ -1,18 +1,29 @@
-/** État de l'application et branchement de l'interface. */
-import { CATALOG, describe, formatPrice, quote } from './catalog.js';
-import { download, exportPng, exportVideo, videoType, watermarkTile } from './export.js';
-import { detectIris, loadBitmap, prepareIris } from './pipeline/image.js';
-import { createViewer } from './viewer.js';
+/** État de l'application et branchement du configurateur. */
+import '@fontsource/poppins/latin-400.css';
+import '@fontsource/poppins/latin-500.css';
+import { composeLayout } from './art/layout.js';
+import { dimensions, FINISHES, FORMATS, formatPrice, FRAMES, quote, SIZES } from './catalog.js';
+import { BADGE, download, exportPng, exportVideo, videoType } from './export.js';
+import { detectIris, loadBitmap, prepareIris } from './iris/photo.js';
+import { createViewer } from './scene/viewer.js';
 
-const DEMOS = { ambre: 'Ambre', azur: 'Azur', emeraude: 'Émeraude' };
-const demoUrl = (name) => `${import.meta.env.BASE_URL}demo/${name}.jpg`;
+const DEMOS = { azur: 'Azur', ambre: 'Ambre', emeraude: 'Émeraude' };
+const VIEWS = { photo: 'Fidélité photo', relief: 'Aperçu 3D interactif', galerie: 'Mise en scène galerie' };
+const CHOICES = { 0: 'Iris 1', 1: 'Iris 2', duo: 'Duo diagonal' };
+const demoUrl = (name) => `${import.meta.env.BASE_URL}demo/${name}`;
 const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
 
-const config = { shape: 'carre', size: '30', frame: 'noir', finish: 'mat' };
+const photos = [null, null]; // { bitmap, framing, example }
+const config = { choice: 'duo', format: 'carre', size: 50, finish: 'acrylique', frame: 'aucun' };
+const dispersion = { solo: 0, duo: 65 }; // réglage mémorisé pour chaque type de composition
 const cart = [];
+let editing = 0; // photo visée par l'import et le recadrage
 let viewer;
-let photo = null; // { bitmap, framing }
-let premium = false;
 let busy = false;
 
 /* ---------- Petits outils d'interface ---------- */
@@ -24,32 +35,27 @@ function say(message, keep = false) {
   if (message && !keep) statusTimer = setTimeout(() => say(''), 5000);
 }
 
-/** Remplit un <fieldset class="segment"> de boutons radio. `options` : { valeur: libellé }. */
-function segment(id, options, value, onChange) {
-  for (const [key, label] of Object.entries(options)) {
-    const input = Object.assign(document.createElement('input'), { type: 'radio', name: id, value: key, checked: key === value });
-    const row = document.createElement('label');
-    row.append(input, Object.assign(document.createElement('span'), { textContent: label }));
-    $(id).append(row);
+/** Remplit un <fieldset> de boutons radio. `render(clé)` renvoie le contenu visible d'une option. */
+function radios(id, keys, value, render, onChange) {
+  for (const key of keys) {
+    const input = el('input', { type: 'radio', name: id, value: key, checked: String(key) === String(value) });
+    $(id).append(el('label', {}, input, el('span', { className: 'option' }, ...[render(key)].flat())));
   }
   $(id).addEventListener('change', (e) => onChange(e.target.value));
 }
-const select = (id, value) => $(id).querySelector(`[value="${value}"]`).click();
+const mark = (id, value) => { $(id).querySelector(`[value="${value}"]`).checked = true; };
 
 function showValue(input) {
-  const { unit = '', divide = 1 } = input.dataset;
-  input.parentElement.querySelector('output').textContent = `${(input.value / divide).toLocaleString('fr-FR')} ${unit}`.trim();
+  input.parentElement.querySelector('output').textContent = `${Number(input.value).toLocaleString('fr-FR')} ${input.dataset.unit}`;
 }
-
-/** Laisse le navigateur afficher le message en cours avant un calcul bloquant. */
-const nextPaint = () => new Promise((resolve) => setTimeout(resolve, 30));
+const setRange = (id, value) => { $(id).value = value; showValue($(id)); };
 
 /** Exécute une tâche longue : une seule à la fois, erreurs affichées à l'utilisateur. */
 async function run(message, task) {
   if (busy) return;
   busy = true;
   say(message, true);
-  await nextPaint();
+  await new Promise((resolve) => setTimeout(resolve, 30)); // laisse le message s'afficher avant un calcul bloquant
   try {
     say((await task()) ?? '');
   } catch (error) {
@@ -60,36 +66,86 @@ async function run(message, task) {
   }
 }
 
-/* ---------- Photo et centrage ---------- */
+/* ---------- Composition ---------- */
 
-const openPhoto = (source) => run('Analyse de l’iris…', async () => {
-  const bitmap = await loadBitmap(source);
-  photo?.bitmap.close();
-  photo = { bitmap, framing: detectIris(bitmap) };
-  applyFraming();
-  $('empty').hidden = true;
-  $('tools').inert = false;
-  if (!photo.framing.found) {
-    $('framing').open = true;
-    return 'Pupille non détectée : cliquez sur son centre dans « Centrage de la pupille ».';
+const isDuo = () => config.choice === 'duo';
+const slots = () => (isDuo() ? [0, 1] : [Number(config.choice)]);
+
+/** `reframe` : la caméra revient à son cadrage, utile quand la forme de l'œuvre change. */
+function compose(reframe) {
+  viewer.setLayout(composeLayout(config.format, slots()), reframe);
+}
+
+function updatePrint() {
+  viewer.setPrint({
+    size: config.size,
+    finish: config.finish,
+    frame: config.frame,
+    label: [isDuo() ? 'Duo, iris 1 et 2' : CHOICES[config.choice], FINISHES[config.finish].label, dimensions(config.format, config.size), config.frame === 'aucun' ? '' : FRAMES[config.frame].label],
+  });
+  renderQuote();
+}
+
+function applyDispersion() {
+  const value = dispersion[isDuo() ? 'duo' : 'solo'];
+  setRange('dispersion', value);
+  viewer.setDispersion(value / 100);
+}
+
+/** Met à jour un iris (relief, vignettes) sans recomposer l'œuvre. */
+function refreshIris(slot) {
+  const { bitmap, framing } = photos[slot];
+  const prepared = prepareIris(bitmap, framing, viewer.maxTexture);
+  viewer.setIris(slot, prepared);
+  for (const canvas of document.querySelectorAll(`[data-slot="${slot}"]`)) {
+    canvas.width = canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(prepared.color, 0, 0, 128, 128);
   }
+}
+
+/* ---------- Photos et recadrage ---------- */
+
+async function install(slot, source, example) {
+  const bitmap = await loadBitmap(source);
+  photos[slot]?.bitmap.close();
+  photos[slot] = { bitmap, framing: detectIris(bitmap), example };
+  refreshIris(slot);
+  return photos[slot].framing.found;
+}
+
+/** Une photo remplace l'iris en cours (ou le premier exemple d'un duo) ; deux photos forment un duo. */
+const importFiles = (files) => run('Analyse de l’iris…', async () => {
+  const [first, second] = files;
+  let targets = [editing];
+  if (second) targets = [0, 1];
+  else if (isDuo()) targets = [photos.findIndex((p) => p.example)].map((slot) => (slot < 0 ? editing : slot));
+  let missed = null;
+  for (const [i, slot] of targets.entries()) if (!(await install(slot, files[i], false))) missed ??= { slot, name: files[i].name };
+  if (second) { config.choice = 'duo'; mark('choice', 'duo'); applyDispersion(); }
+  compose();
+  updatePrint();
+  edit(missed?.slot ?? targets[0]);
+  if (missed) {
+    $('framing').open = true;
+    return `Pupille non détectée sur ${missed.name} : cliquez sur son centre dans le recadrage.`;
+  }
+  return second ? 'Iris 1 et 2 importés.' : `${CHOICES[targets[0]]} importé.`;
 });
 
-const reliefOptions = () => ({ contrast: $('contrast').value / 10, smoothing: Number($('smoothing').value) });
-
-function applyFraming() {
-  const { bitmap, framing } = photo;
-  const prepared = prepareIris(bitmap, framing);
-  viewer.setIris(prepared, reliefOptions());
-  document.documentElement.style.setProperty('--iris', prepared.tint);
+function edit(slot) {
+  editing = slot;
+  mark('editing', slot);
+  const { bitmap, framing } = photos[slot];
   const side = Math.min(bitmap.width, bitmap.height);
-  $('pupil').value = (framing.pupil / side) * 100;
-  $('iris').value = (framing.iris / side) * 100;
+  setRange('pupil', (framing.pupil / side) * 100);
+  setRange('iris', (framing.iris / side) * 100);
   drawFraming();
 }
 
 function drawFraming() {
-  const { bitmap, framing } = photo;
+  const { bitmap, framing } = photos[editing];
   const canvas = $('crop'), scale = 640 / bitmap.width;
   canvas.width = 640;
   canvas.height = Math.round(bitmap.height * scale);
@@ -104,176 +160,210 @@ function drawFraming() {
       ctx.stroke();
     }
   }
-  for (const id of ['pupil', 'iris']) showValue($(id));
 }
 
-const recompute = () => run('Recentrage…', applyFraming);
+const recrop = () => run('Recadrage…', () => { refreshIris(editing); compose(); edit(editing); });
 
-function setupFraming() {
-  const crop = $('crop');
-  crop.addEventListener('click', (e) => {
-    if (busy) return;
-    const box = crop.getBoundingClientRect(), { bitmap } = photo;
-    const center = { x: ((e.clientX - box.left) / box.width) * bitmap.width, y: ((e.clientY - box.top) / box.height) * bitmap.height };
-    photo.framing = detectIris(bitmap, center);
-    recompute();
-  });
-  crop.addEventListener('keydown', (e) => {
-    const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-    if (!move || busy) return;
-    e.preventDefault();
-    const { bitmap, framing } = photo, step = bitmap.width / 200;
-    framing.x = Math.min(bitmap.width, Math.max(0, framing.x + move[0] * step));
-    framing.y = Math.min(bitmap.height, Math.max(0, framing.y + move[1] * step));
-    recompute();
-  });
-  for (const id of ['pupil', 'iris']) {
-    $(id).addEventListener('input', () => {
-      const { bitmap, framing } = photo;
-      framing[id] = ($(id).value / 100) * Math.min(bitmap.width, bitmap.height);
-      // La pupille reste nettement plus petite que l'iris, sinon il ne reste plus d'anneau à mettre en relief.
-      if (id === 'iris') framing.pupil = Math.min(framing.pupil, framing.iris * 0.8);
-      else framing.iris = Math.max(framing.iris, framing.pupil / 0.8);
-      drawFraming();
+const loadExample = (name) => run('Chargement…', async () => {
+  await install(editing, demoUrl(`${name}.webp`), true);
+  compose();
+  edit(editing);
+});
+
+function setupPhotos() {
+  radios('choice', ['0', '1', 'duo'], config.choice, (key) => {
+    const thumbs = (key === 'duo' ? [1, 0] : [key]).map((slot) => {
+      const canvas = el('canvas');
+      canvas.dataset.slot = slot;
+      return canvas;
     });
-    $(id).addEventListener('change', recompute);
-  }
-}
+    return [el('span', { className: key === 'duo' ? 'thumb pair' : 'thumb' }, ...thumbs), CHOICES[key]];
+  }, (value) => {
+    config.choice = value;
+    applyDispersion();
+    compose();
+    updatePrint();
+    if (!isDuo()) edit(Number(value));
+  });
+  radios('editing', [0, 1], 0, (key) => CHOICES[key], (value) => edit(Number(value)));
 
-function setupPhoto() {
   for (const [name, label] of Object.entries(DEMOS)) {
-    const button = Object.assign(document.createElement('button'), { type: 'button' });
-    button.append(Object.assign(new Image(), { src: demoUrl(name), alt: '' }), label);
-    button.addEventListener('click', () => openPhoto(demoUrl(name)));
-    $('demos').append(button);
+    const thumb = el('img', { src: demoUrl(`${name}-mini.webp`), alt: '' });
+    $('demos').append(el('button', { type: 'button', onclick: () => loadExample(name) }, thumb, label));
   }
-  $('demo').addEventListener('click', () => openPhoto(demoUrl('ambre')));
-  for (const button of document.querySelectorAll('[data-pick]')) button.addEventListener('click', () => $('file').click());
+
+  $('pick').addEventListener('click', () => $('file').click());
   $('file').addEventListener('change', () => {
-    if ($('file').files[0]) openPhoto($('file').files[0]);
+    const files = [...$('file').files];
     $('file').value = ''; // permet de rechoisir le même fichier
+    if (files.length) importFiles(files);
   });
   addEventListener('dragover', (e) => { e.preventDefault(); $('viewer').classList.add('dropping'); });
   addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('viewer').classList.remove('dropping'); });
   addEventListener('drop', (e) => {
     e.preventDefault();
     $('viewer').classList.remove('dropping');
-    const file = e.dataTransfer.files[0];
-    if (file) openPhoto(file);
+    const files = [...e.dataTransfer.files];
+    if (files.length) importFiles(files);
     else say('Déposez un fichier image depuis votre ordinateur.');
   });
+
+  const crop = $('crop');
+  crop.addEventListener('click', (e) => {
+    if (busy) return;
+    const box = crop.getBoundingClientRect(), photo = photos[editing];
+    photo.framing = detectIris(photo.bitmap, {
+      x: ((e.clientX - box.left) / box.width) * photo.bitmap.width,
+      y: ((e.clientY - box.top) / box.height) * photo.bitmap.height,
+    });
+    recrop();
+  });
+  crop.addEventListener('keydown', (e) => {
+    const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!move || busy) return;
+    e.preventDefault();
+    const { bitmap, framing } = photos[editing], step = bitmap.width / 200;
+    framing.x = Math.min(bitmap.width, Math.max(0, framing.x + move[0] * step));
+    framing.y = Math.min(bitmap.height, Math.max(0, framing.y + move[1] * step));
+    recrop();
+  });
+  for (const id of ['pupil', 'iris']) {
+    $(id).addEventListener('input', () => {
+      const { bitmap, framing } = photos[editing];
+      framing[id] = ($(id).value / 100) * Math.min(bitmap.width, bitmap.height);
+      // La pupille reste nettement plus petite que l'iris, sinon il ne reste plus d'anneau à imprimer.
+      if (id === 'iris') framing.pupil = Math.min(framing.pupil, framing.iris * 0.8);
+      else framing.iris = Math.max(framing.iris, framing.pupil / 0.8);
+      drawFraming();
+    });
+    $(id).addEventListener('change', recrop);
+  }
 }
 
-/* ---------- Relief, lumière, vue ---------- */
+/* ---------- Tirage et réglages ---------- */
 
-function setupScene() {
+const optionsOf = (id) => [...$(id).querySelectorAll('label')].map((label) => [label.querySelector('input').value, label]);
+
+function renderSizes() {
+  for (const [size, label] of optionsOf('size')) label.querySelector('.option').textContent = dimensions(config.format, Number(size)).replace(' cm', '').replaceAll(' ', ' ');
+}
+
+function setupPrint() {
+  radios('format', Object.keys(FORMATS), config.format, (key) => [el('i', { className: `shape ${key}` }), FORMATS[key].label], (value) => {
+    config.format = value;
+    compose(true);
+    updatePrint();
+    renderSizes();
+  });
+  radios('size', SIZES, config.size, String, (value) => { config.size = Number(value); updatePrint(); });
+  radios('finish', Object.keys(FINISHES), config.finish, (key) => [
+    el('i', { className: `finish ${key}` }),
+    el('span', { className: 'text' }, el('b', { textContent: FINISHES[key].label }), el('small', { textContent: FINISHES[key].note })),
+    el('span', { className: 'price' }),
+  ], (value) => { config.finish = value; updatePrint(); });
+  radios('frame', Object.keys(FRAMES), config.frame, (key) => [el('i', { className: `frame ${key}` }), FRAMES[key].label], (value) => { config.frame = value; updatePrint(); });
+  renderSizes();
+}
+
+function setupTuning() {
   for (const input of document.querySelectorAll('input[type=range]')) {
     showValue(input);
     input.addEventListener('input', () => showValue(input));
   }
-  $('relief').addEventListener('input', () => viewer.setIntensity($('relief').value / 100));
-  let pending = 0;
-  for (const id of ['smoothing', 'contrast']) {
-    $(id).addEventListener('input', () => { // un seul recalcul par image affichée
-      pending ||= requestAnimationFrame(() => { pending = 0; viewer.setRelief(reliefOptions()); });
-    });
-  }
-
-  const setLight = (mode) => { viewer.light.mode = mode; $('angle-row').hidden = mode !== 'fixe'; };
-  const mode = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'fixe' : 'animee';
-  segment('light', { animee: 'Animée', souris: 'Souris', fixe: 'Fixe' }, mode, setLight);
-  setLight(mode);
-  $('angle').addEventListener('input', () => { viewer.light.angle = ($('angle').value * Math.PI) / 180; });
-
-  segment('view', { iris: 'Iris 3D', stage: 'Mise en scène' }, 'iris', (view) => {
-    viewer.setView(view);
-    $('print').hidden = view !== 'stage';
+  $('relief').addEventListener('input', () => viewer.setRelief($('relief').value / 100));
+  $('dispersion').addEventListener('input', () => {
+    dispersion[isDuo() ? 'duo' : 'solo'] = Number($('dispersion').value);
+    viewer.setDispersion($('dispersion').value / 100);
   });
+  $('angle').addEventListener('input', () => {
+    $('spin').checked = false;
+    viewer.setSpin(false);
+    viewer.setAngle(($('angle').value * Math.PI) / 180);
+  });
+  $('spin').addEventListener('change', () => {
+    viewer.setSpin($('spin').checked);
+    if (!$('spin').checked) setRange('angle', Math.round((viewer.angle * 180) / Math.PI));
+  });
+  viewer.setRelief($('relief').value / 100);
+  viewer.setAngle(($('angle').value * Math.PI) / 180);
 }
 
-/* ---------- Gratuit / Premium et exports ---------- */
-
-function setPremium(value) {
-  premium = value;
-  viewer.setPremium(premium);
-  $('watermark').hidden = $('notice').hidden = premium;
-  $('png').textContent = premium ? 'Image PNG HD, 2160 px' : 'Image PNG 1080 px avec filigrane';
-  const type = videoType();
-  $('video').textContent = !type ? 'Vidéo non prise en charge par ce navigateur' : premium ? 'Vidéo en orbite, 6 s' : 'Vidéo en orbite, 6 s (Premium)';
-  $('video').disabled = !premium || !type;
-}
-
-function setupAccess() {
-  $('watermark').style.backgroundImage = `url(${watermarkTile().toDataURL()})`;
-  segment('access', { free: 'Aperçu gratuit', premium: 'Premium (démo)' }, 'free', (v) => setPremium(v === 'premium'));
-  $('unlock').addEventListener('click', () => select('access', 'premium'));
-  setPremium(false);
+function setupViews(initial) {
+  const show = (view) => {
+    viewer.setView(view);
+    const flat = view === 'photo';
+    for (const id of ['relief', 'angle', 'spin', 'video']) $(id).disabled = flat; // la photo seule n'a ni relief ni lampe
+    $('badge').textContent = flat ? 'Couleurs de la photo, sans éclairage ajouté' : BADGE;
+  };
+  radios('view', Object.keys(VIEWS), initial, (key) => VIEWS[key], show);
+  show(initial);
 
   $('png').addEventListener('click', () => run('Rendu de l’image…', async () => {
-    const blob = await exportPng(viewer, { size: premium ? 2160 : 1080, watermark: !premium });
-    download(blob, premium ? 'iris3d-hd.png' : 'iris3d-apercu.png');
+    download(await exportPng(viewer), 'iris3d-studio.png');
     return 'Image téléchargée.';
   }));
+  $('video').hidden = !videoType();
   $('video').addEventListener('click', () => run('Enregistrement…', async () => {
     const onProgress = (t) => say(`Enregistrement de la vidéo : ${Math.round(t * 100)} %. Gardez cet onglet ouvert.`, true);
-    const blob = await exportVideo(viewer, { size: 1080, seconds: 6, onProgress });
-    download(blob, `iris3d-orbite.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`);
+    const blob = await exportVideo(viewer, { seconds: 8, onProgress });
+    download(blob, `iris3d-studio.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`);
     return 'Vidéo téléchargée.';
   }));
 }
 
-/* ---------- Tirage et panier ---------- */
+/* ---------- Prix et panier ---------- */
 
-function row(tag, label, price) {
-  const el = document.createElement(tag);
-  el.append(Object.assign(document.createElement('span'), { textContent: label }), Object.assign(document.createElement('span'), { textContent: formatPrice(price) }));
-  return el;
-}
+const priceRow = (tag, label, price) => el(tag, {}, el('span', { textContent: label }), el('span', { textContent: formatPrice(price) }));
 
 function renderQuote() {
   const { lines, total } = quote(config);
-  $('quote').replaceChildren(...lines.map((l) => row('div', l.label, l.price)), row('div', 'Total estimé', total));
+  $('quote').replaceChildren(...lines.map((l) => priceRow('div', l.label, l.price)), priceRow('div', 'Total', total));
+  for (const [finish, label] of optionsOf('finish')) label.querySelector('.price').textContent = formatPrice(FINISHES[finish].prices[SIZES.indexOf(config.size)]);
 }
 
 function renderCart() {
   $('cart-count').textContent = cart.length;
   $('cart-items').replaceChildren(...cart.map((item, i) => {
-    const li = row('li', describe(item), quote(item).total);
-    const remove = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Retirer', className: 'link' });
-    remove.setAttribute('aria-label', `Retirer ${describe(item)}`);
-    remove.addEventListener('click', () => { cart.splice(i, 1); renderCart(); });
+    const name = `${CHOICES[item.choice]} : ${quote(item).lines.map((l) => l.label).join(', ')}`;
+    const li = priceRow('li', name, quote(item).total);
+    const remove = el('button', { type: 'button', textContent: 'Retirer', className: 'link', onclick: () => { cart.splice(i, 1); renderCart(); } });
+    remove.setAttribute('aria-label', `Retirer ${name}`);
     li.append(remove);
     return li;
   }));
   if (!cart.length) $('cart-items').textContent = 'Votre panier est vide.';
   $('cart-total').textContent = formatPrice(cart.reduce((sum, item) => sum + quote(item).total, 0));
-  $('order').disabled = !cart.length;
+  $('confirm').disabled = !cart.length;
 }
 
-function setupPrint() {
-  for (const key of ['shape', 'size', 'frame', 'finish']) {
-    const labels = Object.fromEntries(Object.entries(CATALOG[key]).map(([k, option]) => [k, option.label]));
-    segment(key, labels, config[key], (value) => { config[key] = value; viewer.setConfig(config); renderQuote(); });
-  }
-  viewer.setConfig(config);
-  renderQuote();
-  renderCart();
-  $('add').addEventListener('click', () => { cart.push({ ...config }); renderCart(); say('Ajouté au panier.'); });
+function setupCart() {
+  const add = () => { cart.push({ ...config }); renderCart(); };
+  $('add').addEventListener('click', () => { add(); say('Ajouté au panier.'); });
+  $('order').addEventListener('click', () => { add(); $('cart').showModal(); });
   $('cart-open').addEventListener('click', () => $('cart').showModal());
-  $('order').addEventListener('click', () => { cart.length = 0; renderCart(); $('cart').close(); say('Commande simulée. Rien n’a été débité.'); });
+  $('confirm').addEventListener('click', () => { cart.length = 0; renderCart(); $('cart').close(); say('Commande simulée. Rien n’a été débité.'); });
+  renderCart();
 }
 
 /* ---------- Démarrage ---------- */
 
 try {
-  viewer = createViewer($('scene'));
-  viewer.setView('iris');
-  setupScene();
-  setupAccess();
-  setupPrint();
-  setupFraming();
-  setupPhoto();
+  viewer = createViewer($('scene'), { motion: !matchMedia('(prefers-reduced-motion: reduce)').matches });
 } catch (error) {
   console.error(error);
   say('La 3D ne démarre pas : ce navigateur ou cet appareil ne prend pas en charge WebGL 2.', true);
+}
+if (viewer) {
+  await run('Préparation de l’exemple…', async () => {
+    setupPhotos();
+    setupPrint();
+    await Promise.all([install(0, demoUrl('azur.webp'), true), install(1, demoUrl('ambre.webp'), true)]);
+    compose();
+    updatePrint();
+    setupTuning();
+    edit(0);
+    applyDispersion();
+    setupViews('relief');
+    setupCart();
+  });
 }
